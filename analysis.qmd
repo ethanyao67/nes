@@ -1,6 +1,103 @@
 ---
+execute:
+  echo: false
 title: "NES"
 author: Ethan
 format: html
 ---
 
+```{r}
+#| message: false
+library(tidyverse)
+library(primer.data)
+library(tidymodels)
+library(marginaleffects)
+```
+Imagine that you are a political scientist studying the 1992 presidential election. Your boss — the editor of a university-press book on American electoral behavior — has a big-picture goal: explain how Clinton, Bush, and Perot split the electorate. She has chapters to assign, page budgets to allocate, and referees to satisfy, and she trusts you to bring her evidence about which divides mattered. Did men and women vote differently? Did the young break for Perot? Did education or income sort voters more sharply than region did? Each is a question you could ask out loud in her office. This tutorial focuses on one estimate: the difference between men and women in the probability of voting for each of the three candidates, with its associated uncertainty. The estimate alone won’t write the chapter, but it is one good input. There are many decisions to make.
+
+This tutorial examines how voting behavior in the 1992 presidential election varied by sex. Using the 1992 NES data, we ask how the probability of voting for Clinton, Bush, or Perot differs between men and women. A potential weakness of this model is that it uses sex as the only predictor and may miss other important factors that shape voting behavior. The model uses a multinomial logistic regression, which estimates separate logits for each candidate relative to a baseline category. Our key Quantity of Interest is the difference in the predicted probability of voting for each candidate between women and men, and we report 95% confidence intervals to show the uncertainty around those differences.
+
+```{r}
+#| cache: true
+nes_92 <- nes |>
+  filter(year == 1992) |>
+  select(sex, pres_vote) |>
+  drop_na() |>
+  mutate(pres_vote = as.factor(case_when(
+    pres_vote == "Democrat"    ~ "Clinton",
+    pres_vote == "Republican"  ~ "Bush",
+    pres_vote == "Third Party" ~ "Perot")))
+```
+
+```{r}
+#| cache: true
+fit_nes <- multinom_reg(engine = "nnet") |>
+  fit(pres_vote ~ sex, data = nes_92)
+```
+
+```{r}
+tidy(fit_nes, conf.int = TRUE) |>
+  mutate(
+    term = str_replace(term, "sex", "Sex"),
+    estimate = round(estimate, 3),
+    conf.low = round(conf.low, 3),
+    conf.high = round(conf.high, 3)
+  ) |>
+  select(y.level, term, estimate, conf.low, conf.high) |>
+  gt::gt() |>
+  gt::fmt_markdown(columns = everything()) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_labels()
+  )
+```
+
+```{r}
+predictions(extract_fit_engine(fit_nes),
+            newdata = data.frame(sex = c("Female", "Male")))
+```
+
+```{r}
+preds <- predictions(extract_fit_engine(fit_nes),
+                     newdata = data.frame(sex = c("Female", "Male"))) |>
+  as_tibble()
+preds
+```
+
+```{r}
+preds |>
+  mutate(
+    estimate = estimate * 100,
+    conf.low = conf.low * 100,
+    conf.high = conf.high * 100,
+    group = factor(group, levels = c("Clinton", "Bush", "Perot")),
+    sex = factor(sex, levels = c("Female", "Male"))
+  ) |>
+  ggplot(aes(x = group, y = estimate, color = sex, group = sex)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2.5) +
+  geom_errorbar(aes(ymin = conf.low, ymax = conf.high),
+                width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1, accuracy = 1)) +
+  labs(
+    title = "Key variables",
+    subtitle = "Women are more likely to vote for Clinton and less likely to vote for Bush or Perot than men.",
+    caption = "Data source: 1992 NES data",
+    x = "Candidate",
+    y = "Percentage",
+    color = "Sex"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    plot.subtitle = element_text(face = "italic"),
+    legend.position = "top"
+  )
+```
+
+These estimates may be wrong because the model uses only sex as a predictor, so it ignores other factors that influence vote choice, such as age, education, income, and party identification. The observed differences could therefore reflect omitted variables rather than a direct effect of sex. A more complete analysis might compare these results with a model that includes additional covariates, or with a simpler model that estimates the probability of voting for Clinton versus Bush only.
+
+```{r}
+avg_comparisons(extract_fit_engine(fit_nes), variables = "sex")
+```
